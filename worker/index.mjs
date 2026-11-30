@@ -26,6 +26,14 @@ if (process.env.CONFIG) {
   }
 }
 
+// Extra provider keys travel encrypted in the repo, decrypted with STATE_KEY.
+try {
+  const { decrypt } = await import('./crypto.mjs')
+  const raw = readFileSync(new URL('./extra.enc.json', import.meta.url), 'utf8')
+  const extra = JSON.parse(decrypt(raw) ?? '{}')
+  for (const [key, value] of Object.entries(extra)) if (!process.env[key] && value) process.env[key] = String(value)
+} catch { /* optional */ }
+
 const MARK = '\u2063'
 const SELF_ID = String(process.env.TG_SELF_ID ?? '')
 const OWNERS = String(process.env.TELEGRAM_OWNER_ID ?? '').split(',').map(v => v.trim()).filter(Boolean)
