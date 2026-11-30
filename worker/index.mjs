@@ -90,6 +90,7 @@ async function flush(force = false) {
     cursors: state.cursors,
     connectedAt: state.connectedAt ?? null,
     connectedAs: state.connectedAs ?? null,
+    providerProbe: state.providerProbe ?? null,
     updatedAt: new Date().toISOString(),
   }
   try {
