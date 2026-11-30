@@ -232,15 +232,26 @@ export async function answer(state, userText, budgetMs = 45_000, providerOverrid
   ]
   const deadline = Date.now() + budgetMs
   let reply = ''
+  const available = providers()
+  let activeProvider = providerOverride ?? available[0]
+  if (available.length === 0) throw new Error('нет ни одного ключа модели')
+  const failures = []
   for (let step = 0; step < 3 && Date.now() < deadline; step += 1) {
-    const response = await fetch(`${BASE}/chat/completions`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
-      body: JSON.stringify({ model: MODEL, messages, tools: TOOLS, temperature: 0.6, max_tokens: 2048, ...(MODEL.includes('gpt-oss') ? { reasoning_effort: 'low' } : {}) }),
-      signal: AbortSignal.timeout(Math.min(25_000, Math.max(5_000, deadline - Date.now()))),
-    })
-    const payload = await response.json().catch(() => ({}))
-    if (!response.ok) throw new Error(payload?.error?.message ?? `HTTP ${response.status}`)
+    let payload
+    const order = [activeProvider, ...available.filter(provider => provider !== activeProvider)].filter(Boolean)
+    for (const provider of order) {
+      try {
+        const timeout = Math.min(25_000, Math.max(5_000, deadline - Date.now()))
+        payload = provider.kind === 'gemini'
+          ? await callGemini(provider, messages, timeout)
+          : await callOpenAI(provider, messages, timeout)
+        activeProvider = provider
+        break
+      } catch (error) {
+        failures.push(String(error?.message ?? error).slice(0, 120))
+      }
+    }
+    if (!payload) throw new Error(`все модели недоступны: ${failures.slice(-2).join(' | ')}`)
     const message = payload.choices?.[0]?.message ?? {}
     if (message.tool_calls?.length) {
       messages.push({ role: 'assistant', content: message.content ?? null, tool_calls: message.tool_calls })
