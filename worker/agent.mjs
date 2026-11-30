@@ -1,7 +1,16 @@
 /** Minimal tool-calling agent on an OpenAI-compatible endpoint (Groq/Cerebras). */
 
-const BASE = (process.env.OPENAI_BASE_URL ?? 'https://api.groq.com/openai/v1').replace(/\/$/, '')
-const MODEL = process.env.OPENAI_MODEL ?? 'openai/gpt-oss-120b'
+const GROQ_KEY = process.env.OPENAI_API_KEY ?? ''
+const CEREBRAS_KEY = process.env.CEREBRAS_KEY ?? ''
+const GEMINI_KEY = process.env.GEMINI_API_KEY ?? ''
+
+export const PROVIDERS = [
+  { name: 'groq', kind: 'openai', base: 'https://api.groq.com/openai/v1', key: GROQ_KEY, model: 'openai/gpt-oss-120b' },
+  { name: 'cerebras', kind: 'openai', base: 'https://api.cerebras.ai/v1', key: CEREBRAS_KEY, model: 'gpt-oss-120b' },
+  { name: 'gemini', kind: 'gemini', base: 'https://generativelanguage.googleapis.com/v1beta', key: GEMINI_KEY, model: 'gemini-3.6-flash' },
+].filter(provider => provider.key)
+
+const MODEL = PROVIDERS[0]?.model ?? '—'
 
 const TOOLS = [
   { type: 'function', function: { name: 'search', description: 'Поиск в интернете: цены, расписания, новости, факты.', parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] } } },
@@ -150,7 +159,75 @@ const systemPrompt = (state) => `Ты — Саша, личный менедже�
 Что я помню:
 ${state.facts.map(fact => `- ${fact}`).join('\n') || '- пока ничего'}`
 
-export async function answer(state, userText, budgetMs = 45_000) {
+function upperTypes(node) {
+  if (Array.isArray(node)) return node.map(upperTypes)
+  if (node && typeof node === 'object') {
+    const out = {}
+    for (const [key, value] of Object.entries(node)) out[key] = key === 'type' && typeof value === 'string' ? value.toUpperCase() : upperTypes(value)
+    return out
+  }
+  return node
+}
+
+async function callOpenAI(provider, messages, timeoutMs) {
+  const response = await fetch(`${provider.base}/chat/completions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${provider.key}` },
+    body: JSON.stringify({ model: provider.model, messages, tools: TOOLS, temperature: 0.6, max_tokens: 2048 }),
+    signal: AbortSignal.timeout(timeoutMs),
+  })
+  const text = await response.text()
+  if (!response.ok) throw new Error(`${provider.name} ${response.status}: ${text.slice(0, 120)}`)
+  return JSON.parse(text)
+}
+
+async function callGemini(provider, messages, timeoutMs) {
+  const system = messages.find(message => message.role === 'system')?.content ?? ''
+  const contents = messages.filter(message => message.role !== 'system').map(message => {
+    if (message.role === 'tool') return { role: 'user', parts: [{ functionResponse: { name: message.name ?? 'tool', response: { result: message.content } } }] }
+    if (message.tool_calls?.length) {
+      return { role: 'model', parts: message.tool_calls.map(call => ({ functionCall: { name: call.function.name, args: JSON.parse(call.function.arguments || '{}') } })) }
+    }
+    return { role: message.role === 'assistant' ? 'model' : 'user', parts: [{ text: String(message.content ?? '') }] }
+  })
+  const response = await fetch(`${provider.base}/models/${provider.model}:generateContent?key=${provider.key}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: system }] },
+      contents,
+      tools: [{ functionDeclarations: upperTypes(TOOLS).map(tool => tool.function) }],
+      generationConfig: { temperature: 0.6, maxOutputTokens: 2048 },
+    }),
+    signal: AbortSignal.timeout(timeoutMs),
+  })
+  const payload = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(`gemini ${response.status}: ${(payload?.error?.message ?? '').slice(0, 120)}`)
+  const parts = payload.candidates?.[0]?.content?.parts ?? []
+  const calls = parts.filter(part => part.functionCall).map(part => ({
+    id: `call_${Math.random().toString(36).slice(2, 8)}`,
+    function: { name: part.functionCall.name, arguments: JSON.stringify(part.functionCall.args ?? {}) },
+  }))
+  const text = parts.filter(part => typeof part.text === 'string').map(part => part.text).join('')
+  return { choices: [{ message: { content: text, ...(calls.length ? { tool_calls: calls } : {}) } }] }
+}
+
+export async function probeProviders() {
+  const results = []
+  for (const provider of PROVIDERS) {
+    try {
+      const started = Date.now()
+      if (provider.kind === 'gemini') await callGemini(provider, [{ role: 'user', content: 'ок' }], 12_000)
+      else await callOpenAI(provider, [{ role: 'user', content: 'ок' }], 12_000)
+      results.push({ name: provider.name, ok: true, ms: Date.now() - started })
+    } catch (error) {
+      results.push({ name: provider.name, ok: false, error: String(error?.message ?? error).slice(0, 120) })
+    }
+  }
+  return results
+}
+
+export async function answer(state, userText, budgetMs = 45_000, providerOverride) {
   const messages = [
     { role: 'system', content: systemPrompt(state) },
     ...state.messages.slice(-20).map(message => ({ role: message.role, content: message.text })),
