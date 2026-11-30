@@ -1,16 +1,13 @@
 /** Minimal tool-calling agent on an OpenAI-compatible endpoint (Groq/Cerebras). */
 
-const GROQ_KEY = process.env.OPENAI_API_KEY ?? ''
-const CEREBRAS_KEY = process.env.CEREBRAS_KEY ?? ''
-const GEMINI_KEY = process.env.GEMINI_API_KEY ?? ''
-
-export const PROVIDERS = [
-  { name: 'groq', kind: 'openai', base: 'https://api.groq.com/openai/v1', key: GROQ_KEY, model: 'openai/gpt-oss-120b' },
-  { name: 'cerebras', kind: 'openai', base: 'https://api.cerebras.ai/v1', key: CEREBRAS_KEY, model: 'gpt-oss-120b' },
-  { name: 'gemini', kind: 'gemini', base: 'https://generativelanguage.googleapis.com/v1beta', key: GEMINI_KEY, model: 'gemini-3.6-flash' },
-].filter(provider => provider.key)
-
-const MODEL = PROVIDERS[0]?.model ?? '—'
+/** Providers are resolved at call time: env may be filled after this module loads. */
+export function providers() {
+  return [
+    { name: 'groq', kind: 'openai', base: 'https://api.groq.com/openai/v1', key: process.env.OPENAI_API_KEY ?? '', model: 'openai/gpt-oss-120b' },
+    { name: 'cerebras', kind: 'openai', base: 'https://api.cerebras.ai/v1', key: process.env.CEREBRAS_KEY ?? '', model: 'gpt-oss-120b' },
+    { name: 'gemini', kind: 'gemini', base: 'https://generativelanguage.googleapis.com/v1beta', key: process.env.GEMINI_API_KEY ?? '', model: 'gemini-3.6-flash' },
+  ].filter(provider => provider.key)
+}
 
 const TOOLS = [
   { type: 'function', function: { name: 'search', description: 'Поиск в интернете: цены, расписания, новости, факты.', parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] } } },
@@ -214,7 +211,7 @@ async function callGemini(provider, messages, timeoutMs) {
 
 export async function probeProviders() {
   const results = []
-  for (const provider of PROVIDERS) {
+  for (const provider of providers()) {
     try {
       const started = Date.now()
       if (provider.kind === 'gemini') await callGemini(provider, [{ role: 'user', content: 'ок' }], 12_000)

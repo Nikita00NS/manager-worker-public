@@ -4,6 +4,7 @@
  * keeps memory in state.json, and hands the baton to the next run.
  */
 
+import './env.mjs'
 import { readFileSync } from 'node:fs'
 import { TelegramClient } from 'telegram'
 import { StringSession } from 'telegram/sessions/index.js'
@@ -12,27 +13,6 @@ import { Api } from 'telegram'
 import { answer, probeProviders } from './agent.mjs'
 import { encrypt, decrypt } from './crypto.mjs'
 import { maxLoop, maxReady } from './max.mjs'
-
-// One base64 JSON secret may carry the whole configuration.
-if (process.env.CONFIG) {
-  try {
-    const config = JSON.parse(Buffer.from(process.env.CONFIG, 'base64').toString('utf8'))
-    for (const [key, value] of Object.entries(config)) {
-      // Empty secrets arrive as '' — treat them as missing.
-      if (!process.env[key] && value !== undefined && value !== null) process.env[key] = String(value)
-    }
-  } catch (error) {
-    console.log('CONFIG parse failed', error?.message ?? error)
-  }
-}
-
-// Extra provider keys travel encrypted in the repo, decrypted with STATE_KEY.
-try {
-  const { decrypt } = await import('./crypto.mjs')
-  const raw = readFileSync(new URL('./extra.enc.json', import.meta.url), 'utf8')
-  const extra = JSON.parse(decrypt(raw) ?? '{}')
-  for (const [key, value] of Object.entries(extra)) if (!process.env[key] && value) process.env[key] = String(value)
-} catch { /* optional */ }
 
 const MARK = '\u2063'
 const SELF_ID = String(process.env.TG_SELF_ID ?? '')
