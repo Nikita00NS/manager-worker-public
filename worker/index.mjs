@@ -13,6 +13,18 @@ import { answer } from './agent.mjs'
 import { encrypt, decrypt } from './crypto.mjs'
 import { maxLoop, maxReady } from './max.mjs'
 
+// One base64 JSON secret may carry the whole configuration.
+if (process.env.CONFIG) {
+  try {
+    const config = JSON.parse(Buffer.from(process.env.CONFIG, 'base64').toString('utf8'))
+    for (const [key, value] of Object.entries(config)) {
+      if (process.env[key] === undefined && value !== undefined && value !== null) process.env[key] = String(value)
+    }
+  } catch (error) {
+    console.log('CONFIG parse failed', error?.message ?? error)
+  }
+}
+
 const MARK = '\u2063'
 const SELF_ID = String(process.env.TG_SELF_ID ?? '')
 const OWNERS = String(process.env.TELEGRAM_OWNER_ID ?? '').split(',').map(v => v.trim()).filter(Boolean)
