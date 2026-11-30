@@ -18,7 +18,8 @@ if (process.env.CONFIG) {
   try {
     const config = JSON.parse(Buffer.from(process.env.CONFIG, 'base64').toString('utf8'))
     for (const [key, value] of Object.entries(config)) {
-      if (process.env[key] === undefined && value !== undefined && value !== null) process.env[key] = String(value)
+      // Empty secrets arrive as '' — treat them as missing.
+      if (!process.env[key] && value !== undefined && value !== null) process.env[key] = String(value)
     }
   } catch (error) {
     console.log('CONFIG parse failed', error?.message ?? error)
