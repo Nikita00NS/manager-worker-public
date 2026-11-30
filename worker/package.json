@@ -1,0 +1,8 @@
+{
+  "name": "manager-worker-app",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "telegram": "^2.26.22"
+  }
+}
