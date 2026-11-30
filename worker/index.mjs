@@ -9,7 +9,7 @@ import { TelegramClient } from 'telegram'
 import { StringSession } from 'telegram/sessions/index.js'
 import { Logger, LogLevel } from 'telegram/extensions/Logger.js'
 import { Api } from 'telegram'
-import { answer } from './agent.mjs'
+import { answer, probeProviders } from './agent.mjs'
 import { encrypt, decrypt } from './crypto.mjs'
 import { maxLoop, maxReady } from './max.mjs'
 
@@ -130,7 +130,13 @@ state.connectedAs = me.username ?? String(me.id)
 dirty = true
 await beat('connected', { as: state.connectedAs })
 log('connected as', state.connectedAs)
-await flush(true)
+
+// Which model providers actually answer from this network.
+try {
+  state.providerProbe = await probeProviders()
+  log('provider probe:', JSON.stringify(state.providerProbe))
+  await flush(true)
+} catch (error) { log('probe failed', error?.message ?? error) }
 
 const started = Date.now()
 let cycles = 0
@@ -227,6 +233,9 @@ while (Date.now() - started < MAX_RUNTIME_MS) {
         } catch (error) {
           log('answer failed', error?.message ?? error)
           await beat('error', { message: String(error?.message ?? error).slice(0, 120) })
+          try {
+            await client.sendMessage(dialog.entity, { message: `⚠️ Не смогла ответить: ${String(error?.message ?? error).slice(0, 160)}` })
+          } catch { /* offline too */ }
         } finally {
           clearInterval(typingTimer)
         }
