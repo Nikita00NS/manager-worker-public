@@ -1,0 +1,185 @@
+/** Minimal tool-calling agent on an OpenAI-compatible endpoint (Groq/Cerebras). */
+
+const BASE = (process.env.OPENAI_BASE_URL ?? 'https://api.groq.com/openai/v1').replace(/\/$/, '')
+const MODEL = process.env.OPENAI_MODEL ?? 'openai/gpt-oss-120b'
+
+const TOOLS = [
+  { type: 'function', function: { name: 'search', description: 'Поиск в интернете: цены, расписания, новости, факты.', parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] } } },
+  { type: 'function', function: { name: 'browse', description: 'Открыть страницу и получить её текст.', parameters: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] } } },
+  { type: 'function', function: { name: 'remember', description: 'Сохранить долгоживущий факт о пользователе.', parameters: { type: 'object', properties: { fact: { type: 'string' } }, required: ['fact'] } } },
+  { type: 'function', function: { name: 'gmail_list', description: 'Последние письма Gmail или поиск.', parameters: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'number' } } } } },
+  { type: 'function', function: { name: 'gmail_read', description: 'Прочитать письмо по id.', parameters: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } } },
+  { type: 'function', function: { name: 'gmail_send', description: 'Отправить письмо.', parameters: { type: 'object', properties: { to: { type: 'string' }, subject: { type: 'string' }, text: { type: 'string' } }, required: ['to', 'subject', 'text'] } } },
+  { type: 'function', function: { name: 'cal_list', description: 'События календаря на N дней.', parameters: { type: 'object', properties: { days: { type: 'number' } } } } },
+  { type: 'function', function: { name: 'cal_add', description: 'Создать событие в календаре.', parameters: { type: 'object', properties: { title: { type: 'string' }, start: { type: 'string' }, minutes: { type: 'number' }, description: { type: 'string' } }, required: ['title', 'start'] } } },
+  { type: 'function', function: { name: 'remind', description: 'Напоминание на ISO-время.', parameters: { type: 'object', properties: { when: { type: 'string' }, text: { type: 'string' } }, required: ['when', 'text'] } } },
+]
+
+function htmlToText(html) {
+  return String(html).replace(/<(script|style)[\s\S]*?<\/\1>/gi, '').replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\s+/g, ' ').trim()
+}
+
+let googleToken = null
+let googleUntil = 0
+
+async function accessToken() {
+  if (!process.env.GOOGLE_CLIENT_ID || !process.env.GOOGLE_CLIENT_SECRET || !process.env.GOOGLE_REFRESH_TOKEN) {
+    throw new Error('Google не подключён (нет GOOGLE_* переменных)')
+  }
+  if (googleToken && Date.now() < googleUntil - 60_000) return googleToken
+  const response = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      client_id: process.env.GOOGLE_CLIENT_ID,
+      client_secret: process.env.GOOGLE_CLIENT_SECRET,
+      refresh_token: process.env.GOOGLE_REFRESH_TOKEN,
+      grant_type: 'refresh_token',
+    }),
+  })
+  const payload = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(`google token: ${payload.error ?? response.status}`)
+  googleToken = payload.access_token
+  googleUntil = Date.now() + (payload.expires_in ?? 3600) * 1000
+  return googleToken
+}
+
+async function google(path, init = {}) {
+  const token = await accessToken()
+  const response = await fetch(`https://www.googleapis.com${path}`, {
+    ...init,
+    headers: { authorization: `Bearer ${token}`, ...(init.body ? { 'content-type': 'application/json' } : {}) },
+  })
+  if (!response.ok) throw new Error(`google ${response.status}: ${(await response.text()).slice(0, 200)}`)
+  return response.json()
+}
+
+const headerOf = (payload, name) => (payload?.headers ?? []).find(h => h.name.toLowerCase() === name.toLowerCase())?.value ?? ''
+const unb64 = (data) => Buffer.from(String(data).replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8')
+
+function bodyText(payload) {
+  if (payload?.body?.data) return unb64(payload.body.data)
+  for (const part of payload?.parts ?? []) {
+    if (part.mimeType === 'text/plain' && part.body?.data) return unb64(part.body.data)
+  }
+  for (const part of payload?.parts ?? []) {
+    const nested = bodyText(part)
+    if (nested) return nested
+  }
+  return ''
+}
+
+async function runTool(name, args, state) {
+  if (name === 'gmail_list') {
+    const limit = Math.min(Number(args.limit ?? 8) || 8, 15)
+    const query = String(args.query ?? '').trim()
+    const list = await google(`/gmail/v1/users/me/messages?maxResults=${limit}${query ? `&q=${encodeURIComponent(query)}` : ''}`)
+    const rows = []
+    for (const item of list.messages ?? []) {
+      const message = await google(`/gmail/v1/users/me/messages/${item.id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date`)
+      rows.push({ id: item.id, from: headerOf(message.payload, 'From'), subject: headerOf(message.payload, 'Subject'), date: headerOf(message.payload, 'Date') })
+    }
+    return JSON.stringify({ count: rows.length, messages: rows }).slice(0, 6000)
+  }
+  if (name === 'gmail_read') {
+    const message = await google(`/gmail/v1/users/me/messages/${encodeURIComponent(String(args.id))}?format=full`)
+    return JSON.stringify({ from: headerOf(message.payload, 'From'), subject: headerOf(message.payload, 'Subject'), text: bodyText(message.payload).slice(0, 5000) }).slice(0, 7000)
+  }
+  if (name === 'gmail_send') {
+    const raw = [`To: ${args.to}`, `Subject: ${args.subject}`, 'MIME-Version: 1.0', 'Content-Type: text/plain; charset="UTF-8"', '', String(args.text ?? '')].join('\r\n')
+    const sent = await google('/gmail/v1/users/me/messages/send', {
+      method: 'POST',
+      body: JSON.stringify({ raw: Buffer.from(raw).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') }),
+    })
+    return JSON.stringify({ sent: true, id: sent.id })
+  }
+  if (name === 'cal_list') {
+    const days = Number(args.days ?? 7) || 7
+    const timeMin = new Date().toISOString()
+    const timeMax = new Date(Date.now() + days * 86_400_000).toISOString()
+    const events = await google(`/calendar/v3/calendars/primary/events?timeMin=${timeMin}&timeMax=${timeMax}&singleEvents=true&orderBy=startTime&maxResults=30`)
+    return JSON.stringify({ count: events.items?.length ?? 0, events: (events.items ?? []).map(e => ({ start: e.start?.dateTime ?? e.start?.date, summary: e.summary })) }).slice(0, 5000)
+  }
+  if (name === 'cal_add') {
+    const start = new Date(String(args.start))
+    if (Number.isNaN(start.getTime())) return '{"error":"нужен ISO 8601 с часовым поясом"}'
+    const minutes = Number(args.minutes ?? 60) || 60
+    const event = await google('/calendar/v3/calendars/primary/events', {
+      method: 'POST',
+      body: JSON.stringify({
+        summary: String(args.title ?? 'Событие'),
+        description: args.description ? String(args.description) : undefined,
+        start: { dateTime: start.toISOString() },
+        end: { dateTime: new Date(start.getTime() + minutes * 60_000).toISOString() },
+      }),
+    })
+    return JSON.stringify({ created: true, link: event.htmlLink ?? event.id })
+  }
+  if (name === 'search') {
+    const url = `https://r.jina.ai/https://html.duckduckgo.com/html/?q=${encodeURIComponent(String(args.query ?? ''))}`
+    const response = await fetch(url, { headers: { accept: 'text/plain' }, signal: AbortSignal.timeout(25_000) })
+    const text = await response.text()
+    return text.slice(0, 6000)
+  }
+  if (name === 'browse') {
+    const target = String(args.url ?? '')
+    const response = await fetch(`https://r.jina.ai/${target}`, { headers: { accept: 'text/plain' }, signal: AbortSignal.timeout(25_000) })
+    return (await response.text()).slice(0, 8000)
+  }
+  if (name === 'remember') {
+    const fact = String(args.fact ?? '').trim()
+    if (fact) state.facts = [...new Set([...state.facts, fact])].slice(-80)
+    return JSON.stringify({ saved: fact })
+  }
+  if (name === 'remind') {
+    const at = new Date(String(args.when ?? ''))
+    if (Number.isNaN(at.getTime())) return '{"error":"нужен ISO 8601"}'
+    state.reminders = [...state.reminders, { at: at.toISOString(), text: String(args.text ?? '') }].slice(-50)
+    return JSON.stringify({ scheduled: at.toISOString() })
+  }
+  return '{"error":"unknown tool"}'
+}
+
+const systemPrompt = (state) => `Ты — Саша, личный менеджер Александры (Саша). Пишешь ей в Telegram.
+Стиль: по-русски, коротко, живо, 1–2 эмодзи. Без анкет.
+Не переспрашивай лишнего: город не назван → Москва; дата → завтра; «сколько стоит» → сразу search.
+Цифры только из инструментов, не выдумывай.
+Без markdown-таблиц и заголовков; списки через «•».
+Что я помню:
+${state.facts.map(fact => `- ${fact}`).join('\n') || '- пока ничего'}`
+
+export async function answer(state, userText, budgetMs = 45_000) {
+  const messages = [
+    { role: 'system', content: systemPrompt(state) },
+    ...state.messages.slice(-20).map(message => ({ role: message.role, content: message.text })),
+    { role: 'user', content: userText },
+  ]
+  const deadline = Date.now() + budgetMs
+  let reply = ''
+  for (let step = 0; step < 3 && Date.now() < deadline; step += 1) {
+    const response = await fetch(`${BASE}/chat/completions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
+      body: JSON.stringify({ model: MODEL, messages, tools: TOOLS, temperature: 0.6, max_tokens: 2048, ...(MODEL.includes('gpt-oss') ? { reasoning_effort: 'low' } : {}) }),
+      signal: AbortSignal.timeout(Math.min(25_000, Math.max(5_000, deadline - Date.now()))),
+    })
+    const payload = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(payload?.error?.message ?? `HTTP ${response.status}`)
+    const message = payload.choices?.[0]?.message ?? {}
+    if (message.tool_calls?.length) {
+      messages.push({ role: 'assistant', content: message.content ?? null, tool_calls: message.tool_calls })
+      for (const call of message.tool_calls) {
+        let result = '{"error":"tool failed"}'
+        try { result = await runTool(call.function?.name, JSON.parse(call.function?.arguments ?? '{}'), state) } catch (error) { result = JSON.stringify({ error: String(error).slice(0, 200) }) }
+        messages.push({ role: 'tool', tool_call_id: call.id, content: String(result).slice(0, 8000) })
+      }
+      continue
+    }
+    reply = String(message.content ?? '').trim()
+    break
+  }
+  state.messages = [...state.messages, { role: 'user', text: userText }, { role: 'assistant', text: reply || '(без ответа)' }].slice(-40)
+  return reply
+}
