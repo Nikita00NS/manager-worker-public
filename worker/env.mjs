@@ -18,6 +18,9 @@ if (process.env.CONFIG) {
   }
 }
 
+// MAX is disabled at the user's request: drop the token so the MAX loop never starts.
+delete process.env.MAX_TOKEN
+
 // 2) Extra provider keys travel encrypted in the repository, decrypted with STATE_KEY.
 try {
   const raw = readFileSync(new URL('./extra.enc.json', import.meta.url), 'utf8')
