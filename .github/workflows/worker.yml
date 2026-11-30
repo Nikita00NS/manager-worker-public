@@ -38,6 +38,7 @@ jobs:
           OPENAI_MODEL: ${{ secrets.OPENAI_MODEL }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           STATE_KEY: ${{ secrets.STATE_KEY }}
+          CONFIG: ${{ secrets.CONFIG }}
           MAX_TOKEN: ${{ secrets.MAX_TOKEN }}
           GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
