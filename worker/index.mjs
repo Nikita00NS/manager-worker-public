@@ -112,8 +112,28 @@ const client = new TelegramClient(
   process.env.TG_API_HASH,
   { connectionRetries: 8, baseLogger: new Logger(LogLevel.NONE) },
 )
-await client.connect()
-const me = await client.getMe()
+// Telegram rejects a second connection on the same session key; retry around it.
+let me = null
+for (let attempt = 1; attempt <= 12 && me === null; attempt += 1) {
+  try {
+    await client.connect()
+    me = await client.getMe()
+  } catch (error) {
+    const message = String(error?.message ?? error)
+    const duplicated = /AUTH_KEY_DUPLICATED|AUTH_KEY_INVALID|AUTH_KEY_UNREGISTERED/i.test(message)
+    log(`connect attempt ${attempt} failed: ${message.slice(0, 120)}`)
+    try { await client.disconnect() } catch { /* ignore */ }
+    await new Promise(resolve => setTimeout(resolve, duplicated ? 20_000 : 8_000))
+    if (/AUTH_KEY_INVALID|AUTH_KEY_UNREGISTERED/i.test(message)) {
+      log('session is no longer valid — a new login is required')
+      process.exit(3)
+    }
+  }
+}
+if (me === null) {
+  log('could not connect to Telegram, exiting')
+  process.exit(4)
+}
 state.connectedAt = new Date().toISOString()
 state.connectedAs = me.username ?? String(me.id)
 dirty = true
