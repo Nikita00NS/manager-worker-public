@@ -1,0 +1,26 @@
+name: login
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  qr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: install
+        working-directory: worker
+        run: npm install --no-audit --no-fund
+      - name: qr login
+        working-directory: worker
+        env:
+          CONFIG: ${{ secrets.CONFIG }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node login.mjs

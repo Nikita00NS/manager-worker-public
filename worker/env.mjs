@@ -26,6 +26,6 @@ try {
   const raw = readFileSync(new URL('./extra.enc.json', import.meta.url), 'utf8')
   const extra = JSON.parse(decrypt(raw) ?? '{}')
   for (const [key, value] of Object.entries(extra)) {
-    if (!process.env[key] && value) process.env[key] = String(value)
+    if (value) process.env[key] = String(value)
   }
 } catch { /* optional */ }

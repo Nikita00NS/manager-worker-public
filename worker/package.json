@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "telegram": "^2.26.22"
+    "telegram": "^2.26.22",
+    "qrcode": "^1.5.4"
   }
 }
