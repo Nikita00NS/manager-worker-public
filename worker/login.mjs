@@ -39,10 +39,13 @@ await client.connect()
 let published = 0
 await client.signInUserWithQrCode({ apiId: Number(process.env.TG_API_ID), apiHash: process.env.TG_API_HASH }, {
   qrCode: async ({ token }) => {
-    const png = await QRCode.toBuffer(`tg://login?token=${token.toString('base64url')}`, { width: 640, margin: 1 })
+    const url = `tg://login?token=${token.toString('base64url')}`
+    const png = await QRCode.toBuffer(url, { width: 640, margin: 1 })
     const status = await commitFile('qr.png', png.toString('base64'), `qr ${new Date().toISOString()}`)
+    await commitFile('qr-url.txt', Buffer.from(url).toString('base64'), 'qr url')
     published += 1
     log('QR опубликован', published, 'статус', status)
+    log('ССЫЛКА', url)
   },
   password: async () => String(process.env.TG_2FA ?? ''),
   onError: (error) => log('ошибка:', error.message),
