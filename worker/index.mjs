@@ -85,7 +85,34 @@ async function flush(force = false) {
       headers: { authorization: `Bearer ${TOKEN}`, accept: 'application/vnd.github+json', 'content-type': 'application/json', 'user-agent': 'manager-worker' },
       body: JSON.stringify({ message: `state: ${new Date().toISOString()}`, content: Buffer.from(payload).toString('base64'), ...(sha ? { sha } : {}) }),
     })
-    if (put.ok) { dirty = false; lastFlush = Date.now() }
+    if (put.ok) {
+      dirty = false
+      lastFlush = Date.now()
+      try {
+        // Public diagnostics: health numbers only, never personal content.
+        const diagPath = `https://api.github.com/repos/${REPO}/contents/diag.json`
+        const headDiag = await fetch(diagPath, { headers: { authorization: `Bearer ${TOKEN}`, accept: 'application/vnd.github+json', 'user-agent': 'manager-worker' } })
+        const diagSha = headDiag.ok ? (await headDiag.json()).sha : undefined
+        await fetch(diagPath, {
+          method: 'PUT',
+          headers: { authorization: `Bearer ${TOKEN}`, accept: 'application/vnd.github+json', 'content-type': 'application/json', 'user-agent': 'manager-worker' },
+          body: JSON.stringify({
+            message: `diag ${new Date().toISOString()}`,
+            content: Buffer.from(JSON.stringify({
+              at: new Date().toISOString(),
+              connectedAs: state.connectedAs ?? null,
+              connectedAt: state.connectedAt ?? null,
+              facts: (state.facts ?? []).length,
+              reminders: (state.reminders ?? []).length,
+              messages: (state.messages ?? []).length,
+              cursors: Object.keys(state.cursors ?? {}).length,
+              probe: state.providerProbe ?? null,
+            }, null, 2)).toString('base64'),
+            ...(diagSha ? { sha: diagSha } : {}),
+          }),
+        })
+      } catch { /* diagnostics must never break replies */ }
+    }
     else log('flush failed', put.status)
   } catch (error) {
     log('flush error', error?.message ?? error)
