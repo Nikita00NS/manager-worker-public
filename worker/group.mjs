@@ -9,7 +9,8 @@ import { Logger, LogLevel } from 'telegram/extensions/Logger.js'
 const TITLE = process.env.GROUP_TITLE ?? 'Команда фильма'
 const OWNER = Number(process.env.TELEGRAM_OWNER_ID ?? '7320418026')
 const WELCOME = process.env.GROUP_MESSAGE ?? 'Привет! Вы в команде 🎬'
-const usernames = JSON.parse(readFileSync(new URL('./usernames.json', import.meta.url), 'utf8'))
+const rawList = JSON.parse(readFileSync(new URL('./usernames.json', import.meta.url), 'utf8'))
+const usernames = Array.isArray(rawList) ? rawList : (rawList.usernames ?? [])
 const log = (...args) => console.log(new Date().toISOString(), ...args)
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
