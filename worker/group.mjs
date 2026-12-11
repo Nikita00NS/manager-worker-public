@@ -1,0 +1,69 @@
+/** Creates the film team group, invites the people and sends the intro. */
+
+import './env.mjs'
+import { readFileSync } from 'node:fs'
+import { Api, TelegramClient } from 'telegram'
+import { StringSession } from 'telegram/sessions/index.js'
+import { Logger, LogLevel } from 'telegram/extensions/Logger.js'
+
+const TITLE = process.env.GROUP_TITLE ?? 'Команда фильма'
+const OWNER = Number(process.env.TELEGRAM_OWNER_ID ?? '7320418026')
+const WELCOME = process.env.GROUP_MESSAGE ?? 'Привет! Вы в команде 🎬'
+const usernames = JSON.parse(readFileSync(new URL('./usernames.json', import.meta.url), 'utf8'))
+const log = (...args) => console.log(new Date().toISOString(), ...args)
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+const client = new TelegramClient(new StringSession(process.env.TG_SESSION ?? ''), Number(process.env.TG_API_ID), process.env.TG_API_HASH, {
+  connectionRetries: 8,
+  baseLogger: new Logger(LogLevel.NONE),
+})
+
+await client.connect()
+log('подключено как', (await client.getMe()).username ?? 'id')
+
+const users = []
+const failed = []
+for (const username of usernames) {
+  try {
+    const entity = await client.getEntity(username)
+    if (entity?.id) users.push(entity)
+    else failed.push(username)
+  } catch (error) {
+    failed.push(username)
+    log('не найден:', username, String(error?.message ?? error).slice(0, 60))
+  }
+  await sleep(900)
+}
+log('найдено:', users.length, '| не найдено:', failed.length)
+
+const toAdd = [...users]
+try {
+  const owner = await client.getEntity(OWNER)
+  if (owner?.id && !toAdd.some(user => user.id === owner.id)) toAdd.unshift(owner)
+  log('владелец добавлен:', owner.username ?? owner.id)
+} catch (error) { log('владельца добавить не удалось:', String(error?.message ?? error).slice(0, 80)) }
+
+const created = await client.invoke(new Api.messages.CreateChat({ users: toAdd, title: TITLE }))
+const chat = created.chats?.[0]
+log('группа создана:', chat?.id, 'участников:', created.users?.length)
+
+let invite = ''
+try {
+  const exported = await client.invoke(new Api.messages.ExportChatInvite({ peer: chat.id }))
+  invite = exported.link ?? ''
+} catch (error) { log('ссылка не создана:', String(error?.message ?? error).slice(0, 60)) }
+
+await client.sendMessage(chat.id, { message: WELCOME })
+log('сообщение отправлено')
+
+for (const username of failed) {
+  try {
+    await client.sendMessage(username, { message: `${WELCOME}\n\nСсылка на группу: ${invite}` })
+    log('написал в личку:', username)
+  } catch (error) { log('в личку не смог:', username, String(error?.message ?? error).slice(0, 60)) }
+  await sleep(1200)
+}
+
+console.log('ИТОГ', JSON.stringify({ title: TITLE, members: toAdd.length, failed, invite }))
+await client.disconnect()
+process.exit(0)

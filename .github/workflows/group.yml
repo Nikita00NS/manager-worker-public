@@ -1,0 +1,31 @@
+name: group
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  create:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: install
+        working-directory: worker
+        run: npm install --no-audit --no-fund
+      - name: create group
+        working-directory: worker
+        env:
+          CONFIG: ${{ secrets.CONFIG }}
+          GROUP_TITLE: "Команда фильма 🎬"
+          GROUP_MESSAGE: |
+            Привет! Вы попали в команду 🎬
+            Спасибо за ваш отклик и анкету — я Александра, менеджер проекта, на связи по любым вопросам.
+            Здесь договариваемся о съёмках, времени и ролях.
+            Напишите пару слов о себе: кто вы и в какой роли себя видите. Дальше распределим задачи.
+        run: node group.mjs
