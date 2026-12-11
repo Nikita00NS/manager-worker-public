@@ -21,6 +21,8 @@ const client = new TelegramClient(new StringSession(process.env.TG_SESSION ?? ''
 
 await client.connect()
 log('подключено как', (await client.getMe()).username ?? 'id')
+// Warm the entity cache so the owner (and frequent contacts) resolve.
+try { await client.getDialogs({ limit: 100 }) } catch (error) { log('диалоги не загрузились:', String(error?.message ?? error).slice(0, 60)) }
 
 const users = []
 const failed = []
@@ -45,9 +47,17 @@ try {
 
 // Create a small group first, then add people one by one so a single refusal
 // does not block the whole team.
-const created = await client.invoke(new Api.messages.CreateChat({ users: ownerEntity ? [ownerEntity] : [], title: TITLE }))
-const chat = created.chats?.[0]
+if (!ownerEntity) { log('без владельца группу не создаю'); process.exit(5) }
+const created = await client.invoke(new Api.messages.CreateChat({ users: [ownerEntity], title: TITLE }))
+let chat = created.chats?.[0]
+if (!chat) {
+  for (const update of created.updates ?? []) {
+    const peer = update.message?.peerId ?? update.peer
+    if (peer?.chatId) { chat = { id: peer.chatId } ; break }
+  }
+}
 log('группа создана:', chat?.id)
+if (!chat?.id) { log('id группы не получен'); process.exit(6) }
 
 const added = []
 const blocked = []
