@@ -7,7 +7,7 @@ import { StringSession } from 'telegram/sessions/index.js'
 import { Logger, LogLevel } from 'telegram/extensions/Logger.js'
 
 const TITLE = process.env.GROUP_TITLE ?? 'Команда фильма'
-const OWNER = Number(process.env.TELEGRAM_OWNER_ID ?? '7320418026')
+const OWNER = Number(String(process.env.TELEGRAM_OWNER_ID ?? '7320418026').split(',')[0].trim())
 const WELCOME = process.env.GROUP_MESSAGE ?? 'Привет! Вы в команде 🎬'
 const rawList = JSON.parse(readFileSync(new URL('./usernames.json', import.meta.url), 'utf8'))
 const usernames = Array.isArray(rawList) ? rawList : (rawList.usernames ?? [])
@@ -37,16 +37,31 @@ for (const username of usernames) {
 }
 log('найдено:', users.length, '| не найдено:', failed.length)
 
-const toAdd = [...users]
+let ownerEntity = null
 try {
-  const owner = await client.getEntity(OWNER)
-  if (owner?.id && !toAdd.some(user => user.id === owner.id)) toAdd.unshift(owner)
-  log('владелец добавлен:', owner.username ?? owner.id)
-} catch (error) { log('владельца добавить не удалось:', String(error?.message ?? error).slice(0, 80)) }
+  ownerEntity = await client.getEntity(OWNER)
+  log('владелец:', ownerEntity.username ?? ownerEntity.id)
+} catch (error) { log('владелец не найден:', String(error?.message ?? error).slice(0, 80)) }
 
-const created = await client.invoke(new Api.messages.CreateChat({ users: toAdd, title: TITLE }))
+// Create a small group first, then add people one by one so a single refusal
+// does not block the whole team.
+const created = await client.invoke(new Api.messages.CreateChat({ users: ownerEntity ? [ownerEntity] : [], title: TITLE }))
 const chat = created.chats?.[0]
-log('группа создана:', chat?.id, 'участников:', created.users?.length)
+log('группа создана:', chat?.id)
+
+const added = []
+const blocked = []
+for (const user of users) {
+  try {
+    await client.invoke(new Api.messages.AddChatUser({ chatId: chat.id, userId: user, fwdLimit: 100 }))
+    added.push(user.username ?? String(user.id))
+    log('добавлен:', user.username ?? user.id)
+  } catch (error) {
+    blocked.push(user.username ?? String(user.id))
+    log('не добавился:', user.username ?? user.id, String(error?.message ?? error).slice(0, 60))
+  }
+  await sleep(700)
+}
 
 let invite = ''
 try {
@@ -57,7 +72,7 @@ try {
 await client.sendMessage(chat.id, { message: WELCOME })
 log('сообщение отправлено')
 
-for (const username of failed) {
+for (const username of [...failed, ...blocked]) {
   try {
     await client.sendMessage(username, { message: `${WELCOME}\n\nСсылка на группу: ${invite}` })
     log('написал в личку:', username)
@@ -65,6 +80,6 @@ for (const username of failed) {
   await sleep(1200)
 }
 
-console.log('ИТОГ', JSON.stringify({ title: TITLE, members: toAdd.length, failed, invite }))
+console.log('ИТОГ', JSON.stringify({ title: TITLE, invited: added.length, blocked, failed, invite }))
 await client.disconnect()
 process.exit(0)
