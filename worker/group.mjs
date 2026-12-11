@@ -48,38 +48,49 @@ try {
 // Create a small group first, then add people one by one so a single refusal
 // does not block the whole team.
 if (!ownerEntity) { log('без владельца группу не создаю'); process.exit(5) }
-const created = await client.invoke(new Api.messages.CreateChat({ users: [ownerEntity], title: TITLE }))
-let chat = created.chats?.[0]
-if (!chat) {
-  for (const update of created.updates ?? []) {
-    const peer = update.message?.peerId ?? update.peer
-    if (peer?.chatId) { chat = { id: peer.chatId } ; break }
-  }
-}
-log('группа создана:', chat?.id)
-if (!chat?.id) { log('id группы не получен'); process.exit(6) }
 
+// Reuse a group with the same title if one already exists, otherwise create it.
+let chat = null
+try {
+  const dialogs = await client.getDialogs({ limit: 60 })
+  const existing = dialogs.find(dialog => dialog.isGroup && String(dialog.title ?? '').trim() === TITLE)
+  if (existing) { chat = existing.entity; log('группа уже существует, использую её:', existing.id) }
+} catch (error) { log('поиск группы не удался:', String(error?.message ?? error).slice(0, 60)) }
+
+if (!chat) {
+  await client.invoke(new Api.messages.CreateChat({ users: [ownerEntity], title: TITLE }))
+  const dialogs = await client.getDialogs({ limit: 5 })
+  const created = dialogs.find(dialog => dialog.isGroup && String(dialog.title ?? '').trim() === TITLE)
+  chat = created?.entity ?? null
+  log('группа создана:', created?.id)
+}
+if (!chat) { log('id группы не получен'); process.exit(6) }
+
+const chatId = chat.id
 const added = []
 const blocked = []
 for (const user of users) {
+  const key = String(user.id)
   try {
-    await client.invoke(new Api.messages.AddChatUser({ chatId: chat.id, userId: user, fwdLimit: 100 }))
-    added.push(user.username ?? String(user.id))
-    log('добавлен:', user.username ?? user.id)
+    await client.invoke(new Api.messages.AddChatUser({ chatId, userId: user, fwdLimit: 100 }))
+    added.push(user.username ?? key)
+    log('добавлен:', user.username ?? key)
   } catch (error) {
-    blocked.push(user.username ?? String(user.id))
-    log('не добавился:', user.username ?? user.id, String(error?.message ?? error).slice(0, 60))
+    const message = String(error?.message ?? error)
+    if (/USER_ALREADY_PARTICIPANT/i.test(message)) { added.push(user.username ?? key); continue }
+    blocked.push(user.username ?? key)
+    log('не добавился:', user.username ?? key, message.slice(0, 70))
   }
-  await sleep(700)
+  await sleep(800)
 }
 
 let invite = ''
 try {
-  const exported = await client.invoke(new Api.messages.ExportChatInvite({ peer: chat.id }))
+  const exported = await client.invoke(new Api.messages.ExportChatInvite({ peer: chatId }))
   invite = exported.link ?? ''
 } catch (error) { log('ссылка не создана:', String(error?.message ?? error).slice(0, 60)) }
 
-await client.sendMessage(chat.id, { message: WELCOME })
+await client.sendMessage(chatId, { message: WELCOME })
 log('сообщение отправлено')
 
 for (const username of [...failed, ...blocked]) {
