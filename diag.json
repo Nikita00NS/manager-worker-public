@@ -1,11 +1,11 @@
 {
-  "at": "2026-12-11T15:49:57.445Z",
+  "at": "2026-12-11T15:50:00.591Z",
   "connectedAs": "Alexandra_meneger_ns",
   "connectedAt": "2026-12-11T15:47:21.226Z",
   "facts": 5,
   "reminders": 0,
   "messages": 36,
-  "cursors": 10,
+  "cursors": 11,
   "probe": [
     {
       "name": "groq",
