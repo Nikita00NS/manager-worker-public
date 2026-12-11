@@ -285,6 +285,13 @@ while (Date.now() - started < MAX_RUNTIME_MS) {
         const typingTimer = setInterval(() => {
           client.invoke(new Api.messages.SetTyping({ peer: dialog.entity, action: new Api.SendMessageTypingAction() })).catch(() => undefined)
         }, 4_000)
+        const who = dialog.name ?? dialog.entity?.username ?? peerId
+        state.askOwner = async (question) => {
+          await client.sendMessage(Number(OWNERS[0]), {
+            message: `❓ Вопрос от ${who}: ${question}\n\nОтветь мне — я передам ему/ей.`,
+          })
+          return 'вопрос отправлен Александре'
+        }
         try {
           const reply = await answer(state, text)
           if (reply) {

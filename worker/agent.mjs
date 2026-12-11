@@ -12,6 +12,7 @@ export function providers() {
 const TOOLS = [
   { type: 'function', function: { name: 'search', description: 'Поиск в интернете: цены, расписания, новости, факты.', parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] } } },
   { type: 'function', function: { name: 'browse', description: 'Открыть страницу и получить её текст.', parameters: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] } } },
+  { type: 'function', function: { name: 'ask_owner', description: 'Спросить Александру, если ответа не знаешь: даты, решения, договорённости. Используй ВМЕСТО выдумывания.', parameters: { type: 'object', properties: { question: { type: 'string' } }, required: ['question'] } } },
   { type: 'function', function: { name: 'remember', description: 'Сохранить долгоживущий факт о пользователе.', parameters: { type: 'object', properties: { fact: { type: 'string' } }, required: ['fact'] } } },
   { type: 'function', function: { name: 'gmail_list', description: 'Последние письма Gmail или поиск.', parameters: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'number' } } } } },
   { type: 'function', function: { name: 'gmail_read', description: 'Прочитать письмо по id.', parameters: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } } },
@@ -78,6 +79,17 @@ function bodyText(payload) {
 }
 
 async function runTool(name, args, state) {
+  if (name === 'ask_owner') {
+    const question = String(args.question ?? '').trim()
+    if (!question) return '{"error":"пустой вопрос"}'
+    if (typeof state.askOwner !== 'function') return '{"error":"канал вопроса недоступен"}'
+    try {
+      const result = await state.askOwner(question)
+      return JSON.stringify({ sent: true, result })
+    } catch (error) {
+      return JSON.stringify({ error: String(error).slice(0, 120) })
+    }
+  }
   if (name === 'gmail_list') {
     const limit = Math.min(Number(args.limit ?? 8) || 8, 15)
     const query = String(args.query ?? '').trim()
@@ -167,6 +179,8 @@ const systemPrompt = (state) => `Ты — Саша, менеджер Алекс�
 - Не проси портфолио, пробы, самопробы и ничего не обещай по ролям.
 - Не выдумывай договорённости, суммы, графики, реквизит.
 Если спрашивают про даты или место съёмок — ответь ровно так: «Даты и место пока согласовываем. Как утвердим — напишу здесь официально.»
+
+Если не знаешь ответа (даты, решения, договорённости, кто в какой роли) — не выдумывай и не пиши «передам Александре». Вызови ask_owner с точным вопросом, а человеку ответь одной фразой: «Уточню у Александры и напишу.»
 
 Память:
 ${state.facts.map(fact => `- ${fact}`).join('\n') || '- пока ничего'}`
