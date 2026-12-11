@@ -231,10 +231,12 @@ while (Date.now() - started < MAX_RUNTIME_MS) {
   cycles += 1
   await deliverReminders()
   try {
-    const dialogs = await client.getDialogs({ limit: 40 })
+    const dialogs = await client.getDialogs({ limit: 60 })
     for (const dialog of dialogs) {
       const peerId = String(dialog.entity?.id ?? '')
-      if (!OWNERS.includes(peerId)) continue
+      const fromOwner = OWNERS.includes(peerId)
+      // Read every chat: the team writes to this account, not only the owner.
+      if (!fromOwner && !dialog.isUser && !dialog.isGroup) continue
       const messages = await client.getMessages(dialog.entity, { limit: 6 })
       const incoming = messages
         .filter(message => message.out === false)
@@ -262,6 +264,14 @@ while (Date.now() - started < MAX_RUNTIME_MS) {
           const reply = await answer(state, text)
           if (reply) {
             await client.sendMessage(dialog.entity, { message: `${MARK}${reply}`, replyTo: message.id })
+            if (!fromOwner) {
+              const who = dialog.name ?? dialog.entity?.username ?? peerId
+              try {
+                await client.sendMessage(Number(OWNERS[0]), {
+                  message: `📩 ${who}: «${String(message.message).slice(0, 200)}»\n\n↩️ Я ответила: «${String(reply).slice(0, 200)}»`,
+                })
+              } catch { /* owner chat unavailable */ }
+            }
             await client.markAsRead(dialog.entity).catch(() => undefined)
             log('replied', reply.slice(0, 60))
             await beat('replied', { reply: reply.slice(0, 80) })
