@@ -1,0 +1,30 @@
+name: say
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  say:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: install
+        working-directory: worker
+        run: npm install --no-audit --no-fund
+      - name: send
+        working-directory: worker
+        env:
+          CONFIG: ${{ secrets.CONFIG }}
+          SAY_GROUP: "Команда фильма"
+          SAY_TEXT: |
+            Ребята, привет! Это Александра 👋
+            Этот аккаунт — мой рабочий, я веду проект фильма «Письмо под лавочкой» в ВДЦ «Смена». Ничего не взломано: все сообщения от меня.
+            И сразу по делу: бэк — это человек, который организует съёмки. Он снимает процесс, помогает режиссёру и участникам, договаривается по площадке, времени и реквизиту. По сути — менеджер съёмок.
+        run: node say.mjs

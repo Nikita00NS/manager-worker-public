@@ -232,14 +232,24 @@ while (Date.now() - started < MAX_RUNTIME_MS) {
   await deliverReminders()
   try {
     const dialogs = await client.getDialogs({ limit: 60 })
+    const myUsername = String(process.env.TG_MY_USERNAME ?? 'Alexandra_meneger_ns').toLowerCase()
     for (const dialog of dialogs) {
       const peerId = String(dialog.entity?.id ?? '')
       const fromOwner = OWNERS.includes(peerId)
-      // Read every chat: the team writes to this account, not only the owner.
-      if (!fromOwner && !dialog.isUser && !dialog.isGroup) continue
+      const entity = dialog.entity ?? {}
+      const isBot = Boolean(entity.bot)
+      const isChannel = Boolean(dialog.isChannel)
+      const isUser = Boolean(dialog.isUser)
+      const isGroup = Boolean(dialog.isGroup)
+      const isFilmGroup = isGroup && /команда фильма/i.test(String(dialog.title ?? ''))
+      // Channels, bots and unrelated groups are never answered.
+      if (!fromOwner && (isChannel || isBot)) continue
+      if (!fromOwner && !isUser && !isFilmGroup) continue
       const messages = await client.getMessages(dialog.entity, { limit: 6 })
+      const nowSeconds = Math.floor(Date.now() / 1000)
       const incoming = messages
         .filter(message => message.out === false)
+        .filter(message => !message.date || nowSeconds - Number(message.date) < 20 * 60)
         .filter(message => String(message.message ?? '').trim() !== '')
         .filter(message => !String(message.message).startsWith(MARK))
         .filter(message => Number(message.id) > Number(state.cursors[peerId] ?? 0))
@@ -264,7 +274,8 @@ while (Date.now() - started < MAX_RUNTIME_MS) {
           const reply = await answer(state, text)
           if (reply) {
             await client.sendMessage(dialog.entity, { message: `${MARK}${reply}`, replyTo: message.id })
-            if (!fromOwner) {
+            const authorId = String(message.fromId?.userId ?? '')
+            if (!fromOwner && isUser && !OWNERS.includes(authorId)) {
               const who = dialog.name ?? dialog.entity?.username ?? peerId
               try {
                 await client.sendMessage(Number(OWNERS[0]), {
