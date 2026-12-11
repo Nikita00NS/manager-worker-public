@@ -67,40 +67,40 @@ if (!chat) {
 if (!chat) { log('id группы не получен'); process.exit(6) }
 
 const chatId = chat.id
-const added = []
-const blocked = []
-for (const user of users) {
-  const key = String(user.id)
-  try {
-    await client.invoke(new Api.messages.AddChatUser({ chatId, userId: user, fwdLimit: 100 }))
-    added.push(user.username ?? key)
-    log('добавлен:', user.username ?? key)
-  } catch (error) {
-    const message = String(error?.message ?? error)
-    if (/USER_ALREADY_PARTICIPANT/i.test(message)) { added.push(user.username ?? key); continue }
-    blocked.push(user.username ?? key)
-    log('не добавился:', user.username ?? key, message.slice(0, 70))
-  }
-  await sleep(800)
-}
 
 let invite = ''
 try {
   const exported = await client.invoke(new Api.messages.ExportChatInvite({ peer: chatId }))
   invite = exported.link ?? ''
+  log('ссылка на группу:', invite)
 } catch (error) { log('ссылка не создана:', String(error?.message ?? error).slice(0, 60)) }
 
 await client.sendMessage(chatId, { message: WELCOME })
-log('сообщение отправлено')
+log('сообщение в группе отправлено')
 
-for (const username of [...failed, ...blocked]) {
+// Direct messages: privacy settings block adding people to groups, but nobody
+// blocks a personal message with an invite link.
+const dmed = []
+const notDmed = []
+for (const user of users) {
+  const key = user.username ?? String(user.id)
   try {
-    await client.sendMessage(username, { message: `${WELCOME}\n\nСсылка на группу: ${invite}` })
-    log('написал в личку:', username)
-  } catch (error) { log('в личку не смог:', username, String(error?.message ?? error).slice(0, 60)) }
-  await sleep(1200)
+    await client.sendMessage(user, { message: `${WELCOME}\n\nСсылка на группу: ${invite}` })
+    dmed.push(key)
+    log('написал в личку:', key)
+  } catch (error) {
+    const message = String(error?.message ?? error)
+    if (/USER_PRIVACY_RESTRICTED|PEER_ID_INVALID|USER_NOT_MUTUAL_CONTACT/i.test(message)) {
+      notDmed.push({ user: key, reason: message.slice(0, 60) })
+      log('в личку не смог:', key, message.slice(0, 60))
+    } else {
+      notDmed.push({ user: key, reason: message.slice(0, 60) })
+      log('в личку не смог:', key, message.slice(0, 60))
+    }
+  }
+  await sleep(2500)
 }
 
-console.log('ИТОГ', JSON.stringify({ title: TITLE, invited: added.length, blocked, failed, invite }))
+console.log('ИТОГ', JSON.stringify({ title: TITLE, chatId: String(chatId), invite, dmed: dmed.length, notDmed }))
 await client.disconnect()
 process.exit(0)
