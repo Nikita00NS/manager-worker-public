@@ -45,12 +45,27 @@ function seedFacts() {
 }
 
 function loadState() {
-  try {
-    const raw = JSON.parse(readFileSync('state.json', 'utf8'))
-    return { facts: raw.facts ?? [], reminders: raw.reminders ?? [], messages: raw.messages ?? [], cursors: raw.cursors ?? {} }
-  } catch {
-    return { facts: [], reminders: [], messages: [], cursors: {} }
+  const empty = { facts: [], reminders: [], messages: [], cursors: {} }
+  // The state file lives in the repository root; the worker runs inside worker/.
+  for (const candidate of ['../state.enc.json', 'state.enc.json', '../state.json', 'state.json']) {
+    try {
+      const file = readFileSync(candidate, 'utf8')
+      const text = candidate.includes('.enc.') ? decrypt(file) : file
+      if (!text) { log('state не расшифрован:', candidate); continue }
+      const raw = JSON.parse(text)
+      log('state загружен:', candidate, '| сообщений:', (raw.messages ?? []).length)
+      return {
+        facts: raw.facts ?? [],
+        reminders: raw.reminders ?? [],
+        messages: raw.messages ?? [],
+        cursors: raw.cursors ?? {},
+        connectedAt: raw.connectedAt ?? null,
+        connectedAs: raw.connectedAs ?? null,
+      }
+    } catch { /* try next candidate */ }
   }
+  log('state не найден — начинаю с чистого листа')
+  return empty
 }
 
 const state = loadState()
