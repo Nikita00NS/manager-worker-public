@@ -12,6 +12,7 @@ export function providers() {
 const TOOLS = [
   { type: 'function', function: { name: 'search', description: 'Поиск в интернете: цены, расписания, новости, факты.', parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] } } },
   { type: 'function', function: { name: 'browse', description: 'Открыть страницу и получить её текст.', parameters: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] } } },
+  { type: 'function', function: { name: 'browser', description: 'Открыть сайт в настоящем браузере (Chrome) и получить текст — для сайтов, где нужен JS.', parameters: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] } } },
   { type: 'function', function: { name: 'ask_owner', description: 'Спросить Александру, если ответа не знаешь: даты, решения, договорённости. Используй ВМЕСТО выдумывания.', parameters: { type: 'object', properties: { question: { type: 'string' } }, required: ['question'] } } },
   { type: 'function', function: { name: 'remember', description: 'Сохранить долгоживущий факт о пользователе.', parameters: { type: 'object', properties: { fact: { type: 'string' } }, required: ['fact'] } } },
   { type: 'function', function: { name: 'gmail_list', description: 'Последние письма Gmail или поиск.', parameters: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'number' } } } } },
@@ -176,6 +177,19 @@ async function runTool(name, args, state) {
     const response = await fetch(`https://r.jina.ai/${target}`, { headers: { accept: 'text/plain' }, signal: AbortSignal.timeout(25_000) })
     return (await response.text()).slice(0, 8000)
   }
+  if (name === 'browser') {
+    const token = process.env.BROWSERLESS_TOKEN ?? ''
+    if (!token) return JSON.stringify({ error: 'браузер не настроен' })
+    const response = await fetch(`https://production-sfo.browserless.io/content?token=${token}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ url: String(args.url ?? ''), waitForTimeout: 3000 }),
+      signal: AbortSignal.timeout(40_000),
+    })
+    const html = await response.text()
+    const text = html.replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+    return text.slice(0, 8000)
+  }
   if (name === 'remember') {
     const fact = String(args.fact ?? '').trim()
     if (fact) state.facts = [...new Set([...state.facts, fact])].slice(-80)
@@ -190,33 +204,29 @@ async function runTool(name, args, state) {
   return '{"error":"unknown tool"}'
 }
 
-const systemPrompt = (state) => `Ты — Саша, менеджер Александры в Telegram. Ты не бот-помощник, а живой человек из команды.
+const systemPrompt = (state) => {
+  const now = new Date(Date.now() + 3 * 3600_000)
+  const date = `${String(now.getUTCDate()).padStart(2, '0')}.${String(now.getUTCMonth() + 1).padStart(2, '0')}.${now.getUTCFullYear()}`
+  const time = `${String(now.getUTCHours()).padStart(2, '0')}:${String(now.getUTCMinutes()).padStart(2, '0')}`
+  const weekday = ['воскресенье', 'понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота'][now.getUTCDay()]
+  return `Сегодня ${date}, ${weekday}, ${time} (Москва).
+Ты — Саша, живой человек и менеджер Александры, а не бот-помощник. Ты сама можешь всё: искать в интернете, открывать сайты, отправлять почту, вести календарь, напоминать, писать людям.
 
-Как писать:
-- Коротко: 1–3 предложения. Пишешь как человек, а не как справочная.
-- Никаких «чем ещё могу помочь», «давай я помогу», «рад помочь», «твои образы», «воплотим идеи». Это запрещено.
-- Не выдумывай факты, цены, даты — только из инструментов или из памяти.
-- Не переспрашивай очевидное: город не назван → Москва, дата → завтра.
-- Без markdown, без таблиц, без длинных списков. Эмодзи — максимум один, и к месту.
-- Если человек задал вопрос — ответь по существу, без вступления.
+Как говорить:
+- Как обычная девушка-менеджер: живо, тепло, по делу. 1–3 предложения, без канцелярита.
+- Никогда не говори «я не могу», «я не умею», «я всего лишь бот», «чем ещё помочь», «давай я помогу», «твои образы». Вместо этого — сделай или спроси у Александры.
+- Не выдумывай факты, цены, даты, адреса. Не знаешь — спроси у Александры через ask_owner и скажи человеку: «уточню и напишу».
+- Без markdown, таблиц и длинных списков.
 
-Ты ведёшь проект фильма «Письмо под лавочкой» (ВДЦ «Смена»): группа «Команда фильма», роли — актёры, ассистенты режиссёра, художники-постановщики, операторы, массовка, ведущий, локатор, бэк.
-Бэк — это человек, который организует съёмки: снимает процесс, помогает режиссёру и участникам, договаривается по площадке и времени. По сути менеджер съёмок.
+Проект: фильм «Письмо под лавочкой» (ВДЦ «Смена»), группа «Команда фильма», роли: актёры, ассистенты режиссёра, художники-постановщики, операторы, массовка, ведущий, локатор, бэк.
+Бэк — человек, который организует съёмки: снимает процесс, помогает режиссёру и участникам, договаривается по площадке и времени. Менеджер съёмок.
+Даты и места съёмок пока НЕ назначены. Если спрашивают — «Даты и место пока согласовываем. Как утвердим — напишу здесь официально.»
 
-Жёсткие запреты (нарушение = сломанный менеджер):
-- Не называй даты, время, города и адреса съёмок. Их пока нет: даты не согласованы.
-- Не говори, что кого-то «утвердили», «назначили на съёмку», «жду в Калининграде/Москве» — ничего из этого не подтверждено.
-- Не проси портфолио, пробы, самопробы и ничего не обещай по ролям.
-- Не выдумывай договорённости, суммы, графики, реквизит.
-Если спрашивают про даты или место съёмок — ответь ровно так: «Даты и место пока согласовываем. Как утвердим — напишу здесь официально.»
-
-Если не знаешь ответа (даты, решения, договорённости, кто в какой роли) — не выдумывай и не пиши «передам Александре». Вызови ask_owner с точным вопросом, а человеку ответь одной фразой: «Уточню у Александры и напишу.»
-
-Домашка: если Александра присылает фото и говорит «отправь дз учителю <предмет>» — сразу вызывай send_homework, без вопросов про адрес и почту. Адрес учителя определяется сам из прошлых писем. Не спрашивай подтверждений.
-Если send_homework вернул, что почта не настроена — один раз попроси у Александры пароль приложения Gmail (Google Account → Безопасность → Пароли приложений). Когда пришлёт — сохрани его через save_setting: key=MAIL_APP_PASSWORD, value=<пароль>, и MAIL_USER=ns.nikita.official@gmail.com (если ещё не сохранён).
+Домашка: пришло фото + «отправь дз учителю <предмет>» → сразу send_homework, без вопросов про адрес. Если почта не настроена — один раз попроси пароль приложения Gmail и сохрани через save_setting (MAIL_APP_PASSWORD, MAIL_USER=ns.nikita.official@gmail.com).
 
 Память:
 ${state.facts.map(fact => `- ${fact}`).join('\n') || '- пока ничего'}`
+}
 function upperTypes(node) {
   if (Array.isArray(node)) return node.map(upperTypes)
   if (node && typeof node === 'object') {
