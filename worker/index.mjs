@@ -40,8 +40,8 @@ async function beat(status, extra = {}) {
 function seedFacts() {
   try {
     const seed = JSON.parse(readFileSync('memory.seed.json', 'utf8'))
-    return { facts: seed.facts ?? [], reminders: seed.reminders ?? [] }
-  } catch { return { facts: [], reminders: [] } }
+    return { facts: seed.facts ?? [], reminders: seed.reminders ?? [], forget: seed.forget ?? [] }
+  } catch { return { facts: [], reminders: [], forget: [] } }
 }
 
 function loadState() {
@@ -70,8 +70,13 @@ function loadState() {
 
 const state = loadState()
 const seed = seedFacts()
+const forgotten = new Set(seed.forget ?? [])
+state.facts = state.facts.filter(fact => !forgotten.has(fact))
 state.facts = [...new Set([...state.facts, ...seed.facts])].slice(-80)
-state.reminders = [...state.reminders, ...seed.reminders].filter((item, index, all) => all.findIndex(other => other.text === item.text) === index).slice(-50)
+state.reminders = state.reminders.filter(item => new Date(item.at).getTime() > Date.now())
+// Seed reminders are only for the future; stale ones must never fire again.
+const seedReminders = (seed.reminders ?? []).filter(item => new Date(item.at).getTime() > Date.now())
+state.reminders = [...state.reminders, ...seedReminders].filter((item, index, all) => all.findIndex(other => other.text === item.text) === index).slice(-50)
 let dirty = false
 let lastFlush = 0
 
@@ -214,7 +219,7 @@ async function proactiveTick() {
   const gap = Number(process.env.PROACTIVE_GAP_HOURS ?? 3) * 3_600_000
   if (nowMs - last < gap) return
   try {
-    const text = await answer(state, '[служебная задача] Напиши мне первой короткое сообщение (1–2 строки): спроси, как дела; если по времени близко поезд/самолёт — уточни, села ли; напомни главное на сегодня из памяти и календаря. Без служебных слов и без «я напомню по расписанию».')
+    const text = await answer(state, `[служебная задача] Напиши мне первой короткое живое сообщение (1–2 строки) от лица Саши: спроси, как дела или как прошёл день. Сегодня ${new Date(Date.now() + 3 * 3600_000).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', weekday: 'long' })}. Не упоминай поезда, самолёты и Калининград — эта поездка давно прошла. Никаких служебных слов и «я напомню по расписанию».`)
     if (text) {
       await client.sendMessage(Number(OWNERS[0]), { message: text })
       state.lastProactiveAt = nowMs
