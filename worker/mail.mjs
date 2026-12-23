@@ -12,23 +12,34 @@ function imap() {
 }
 
 /** Finds the teacher's address from previous sent homework with the same subject. */
+function decodeHeader(value) {
+  return String(value).replace(/=\?([^?]+)\?([bqBQ])\?([^?]*)\?=/g, (_, charset, enc, data) => {
+    if (enc.toUpperCase() === 'B') return Buffer.from(data, 'base64').toString('utf8')
+    const bytes = data.replace(/_/g, ' ').replace(/=([0-9A-F]{2})/gi, (m, hex) => String.fromCharCode(parseInt(hex, 16)))
+    return Buffer.from(bytes, 'binary').toString('utf8')
+  })
+}
+
 export async function findTeacher(subject) {
   if (!mailReady()) throw new Error('почта не настроена: нужен пароль приложения')
   const client = imap()
   await client.connect()
   try {
-    const sent = await client.getMailboxLock('"[Gmail]/Отправленные"').catch(() => client.getMailboxLock('"[Gmail]/Sent Mail"'))
-    const result = await client.search({ raw: `TEXT "Сирик"` }).catch(() => [])
-    const ids = Array.isArray(result) ? result : []
-    for (const id of ids.slice(-25).reverse()) {
-      const message = await client.fetchOne(String(id), { headers: true })
-      const subjectHeader = String(message.headers?.get?.('subject') ?? '')
-      const toHeader = String(message.headers?.get?.('to') ?? '')
-      if (subjectHeader.toLowerCase().includes(subject.toLowerCase()) && toHeader) return toHeader
-    }
-    return ''
+    let lock
+    try { lock = await client.getMailboxLock('[Gmail]/Отправленные') } catch { lock = await client.getMailboxLock('[Gmail]/Sent Mail') }
+    try {
+      const ids = await client.search({ subject: 'Сирик' })
+      const list = Array.isArray(ids) ? ids : []
+      for (const id of list.slice(-40).reverse()) {
+        const message = await client.fetchOne(String(id), { headers: ['to', 'subject'], uid: true })
+        const raw = String(message?.headers ?? '')
+        const subjectHeader = decodeHeader(raw.match(/^Subject:\s*(.*)$/mi)?.[1] ?? '')
+        const toHeader = (raw.match(/^To:\s*(.*)$/mi)?.[1] ?? '').replace(/<[^>]+>|<|>/g, '').trim()
+        if (subjectHeader.toLowerCase().includes(subject.toLowerCase()) && toHeader) return toHeader
+      }
+      return ''
+    } finally { lock?.release() }
   } finally {
-    try { sent.release() } catch {}
     await client.logout().catch(() => undefined)
   }
 }
