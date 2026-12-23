@@ -265,8 +265,8 @@ while (Date.now() - started < MAX_RUNTIME_MS) {
       const incoming = messages
         .filter(message => message.out === false)
         .filter(message => !message.date || nowSeconds - Number(message.date) < 20 * 60)
-        .filter(message => String(message.message ?? '').trim() !== '')
-        .filter(message => !String(message.message).startsWith(MARK))
+        .filter(message => String(message.message ?? '').trim() !== '' || message.media)
+        .filter(message => !String(message.message ?? '').startsWith(MARK))
         .filter(message => Number(message.id) > Number(state.cursors[peerId] ?? 0))
         .sort((a, b) => Number(a.id) - Number(b.id))
       for (const message of incoming) {
@@ -274,7 +274,18 @@ while (Date.now() - started < MAX_RUNTIME_MS) {
         // Mark as read so the user sees the second tick, like a human would.
         await client.markAsRead(dialog.entity).catch(() => undefined)
         dirty = true
-        const text = String(message.message).trim()
+        let text = String(message.message ?? '').trim()
+        if (message.media) {
+          try {
+            const buffer = await client.downloadMedia(message, {})
+            if (buffer?.length) {
+              const isDocument = Boolean(message.document)
+              state.pendingMedia = [{ base64: buffer.toString('base64'), mimeType: message.document?.mimeType ?? 'image/jpeg', filename: message.document?.attributes?.find(a => a.fileName)?.fileName ?? 'photo.jpg' }]
+              if (!text) text = 'фото (без подписи)'
+              log('медиа получено:', buffer.length, 'байт')
+            }
+          } catch (error) { log('медиа не скачалось:', String(error?.message ?? error).slice(0, 80)) }
+        }
         log('message', peerId, message.id)
         await beat('message', { from: peerId, len: text.length })
         if (String(process.env.READ_ONLY ?? '') === '1') {
@@ -286,6 +297,24 @@ while (Date.now() - started < MAX_RUNTIME_MS) {
           client.invoke(new Api.messages.SetTyping({ peer: dialog.entity, action: new Api.SendMessageTypingAction() })).catch(() => undefined)
         }, 4_000)
         const who = dialog.name ?? dialog.entity?.username ?? peerId
+        state.saveSecret = async (key, value) => {
+          if (!OWNERS.includes(String(message.fromId?.userId ?? ''))) throw new Error('менять настройки может только Александра')
+          if (!/^[A-Z][A-Z0-9_]{2,40}$/.test(key)) throw new Error('недопустимое имя настройки')
+          const raw = readFileSync(new URL('./extra.enc.json', import.meta.url), 'utf8')
+          const extra = JSON.parse(decrypt(raw) ?? '{}')
+          extra[key] = value
+          const api = `https://api.github.com/repos/${REPO}/contents/worker/extra.enc.json`
+          const head = await fetch(api, { headers: { authorization: `Bearer ${TOKEN}`, accept: 'application/vnd.github+json', 'user-agent': 'manager-worker' } })
+          const sha = head.ok ? (await head.json()).sha : undefined
+          const put = await fetch(api, {
+            method: 'PUT',
+            headers: { authorization: `Bearer ${TOKEN}`, accept: 'application/vnd.github+json', 'content-type': 'application/json', 'user-agent': 'manager-worker' },
+            body: JSON.stringify({ message: 'secret: ' + key, content: Buffer.from(encrypt(JSON.stringify(extra)) ?? '').toString('base64'), ...(sha ? { sha } : {}) }),
+          })
+          if (!put.ok) throw new Error('не сохранилось: ' + put.status)
+          process.env[key] = value
+          return key + ' сохранён'
+        }
         state.askOwner = async (question) => {
           await client.sendMessage(Number(OWNERS[0]), {
             message: `❓ Вопрос от ${who}: ${question}\n\nОтветь мне — я передам ему/ей.`,

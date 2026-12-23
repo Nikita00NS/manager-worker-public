@@ -17,6 +17,8 @@ const TOOLS = [
   { type: 'function', function: { name: 'gmail_list', description: 'Последние письма Gmail или поиск.', parameters: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'number' } } } } },
   { type: 'function', function: { name: 'gmail_read', description: 'Прочитать письмо по id.', parameters: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } } },
   { type: 'function', function: { name: 'gmail_send', description: 'Отправить письмо.', parameters: { type: 'object', properties: { to: { type: 'string' }, subject: { type: 'string' }, text: { type: 'string' } }, required: ['to', 'subject', 'text'] } } },
+  { type: 'function', function: { name: 'save_setting', description: 'Сохранить настройку или пароль, который прислала Александра (например, пароль приложения Gmail).', parameters: { type: 'object', properties: { key: { type: 'string', description: 'MAIL_APP_PASSWORD, MAIL_USER и т.п.' }, value: { type: 'string' } }, required: ['key', 'value'] } } },
+  { type: 'function', function: { name: 'send_homework', description: 'Отправить домашку (фото из последнего сообщения) учителю по предмету. Адрес ищет сам по прошлым письмам — спрашивать e-mail не нужно.', parameters: { type: 'object', properties: { subject: { type: 'string', description: 'Предмет: география, алгебра, русский...' } }, required: ['subject'] } } },
   { type: 'function', function: { name: 'cal_list', description: 'События календаря на N дней.', parameters: { type: 'object', properties: { days: { type: 'number' } } } } },
   { type: 'function', function: { name: 'cal_add', description: 'Создать событие в календаре.', parameters: { type: 'object', properties: { title: { type: 'string' }, start: { type: 'string' }, minutes: { type: 'number' }, description: { type: 'string' } }, required: ['title', 'start'] } } },
   { type: 'function', function: { name: 'remind', description: 'Напоминание на ISO-время.', parameters: { type: 'object', properties: { when: { type: 'string' }, text: { type: 'string' } }, required: ['when', 'text'] } } },
@@ -105,6 +107,34 @@ async function runTool(name, args, state) {
     const message = await google(`/gmail/v1/users/me/messages/${encodeURIComponent(String(args.id))}?format=full`)
     return JSON.stringify({ from: headerOf(message.payload, 'From'), subject: headerOf(message.payload, 'Subject'), text: bodyText(message.payload).slice(0, 5000) }).slice(0, 7000)
   }
+  if (name === 'save_setting') {
+    if (typeof state.saveSecret !== 'function') return '{"error":"сохранение недоступно"}'
+    try {
+      const result = await state.saveSecret(String(args.key ?? ''), String(args.value ?? ''))
+      return JSON.stringify({ saved: true, result })
+    } catch (error) { return JSON.stringify({ error: String(error).slice(0, 150) }) }
+  }
+  if (name === 'send_homework') {
+    const subject = String(args.subject ?? '').trim()
+    if (!subject) return '{"error":"не указан предмет"}'
+    const { findTeacher, sendMail, mailReady } = await import('./mail.mjs')
+    if (!mailReady()) return JSON.stringify({ error: 'почта не настроена — Александра должна один раз прислать пароль приложения Gmail' })
+    const files = Array.isArray(state.pendingMedia) ? state.pendingMedia : []
+    let to = ''
+    try { to = await findTeacher(subject) } catch (error) { return JSON.stringify({ error: String(error).slice(0, 150) }) }
+    if (!to) return JSON.stringify({ error: `не нашла адрес учителя по предмету «${subject}»` })
+    const now = new Date(Date.now() + 3 * 3600_000)
+    const date = `${String(now.getUTCDate()).padStart(2, '0')}.${String(now.getUTCMonth() + 1).padStart(2, '0')}.${now.getUTCFullYear()}`
+    const title = `Сирик Никита, ${subject}, ${date}`
+    const body = ['Здравствуйте!', 'Я кадет Сирик, отправляю вам домашнюю работу.', '', `Дата выполнения: ${date}`, `Предмет: ${subject}`, '', 'С уважением, Сирик Никита Сергеевич!'].join('\n')
+    try {
+      await sendMail({ to, subject: title, text: body, attachments: files })
+    } catch (error) {
+      return JSON.stringify({ error: String(error).slice(0, 150) })
+    }
+    state.pendingMedia = []
+    return JSON.stringify({ sent: true, to, subject: title, attachments: files.length })
+  }
   if (name === 'gmail_send') {
     const raw = [`To: ${args.to}`, `Subject: ${args.subject}`, 'MIME-Version: 1.0', 'Content-Type: text/plain; charset="UTF-8"', '', String(args.text ?? '')].join('\r\n')
     const sent = await google('/gmail/v1/users/me/messages/send', {
@@ -181,6 +211,9 @@ const systemPrompt = (state) => `Ты — Саша, менеджер Алекс�
 Если спрашивают про даты или место съёмок — ответь ровно так: «Даты и место пока согласовываем. Как утвердим — напишу здесь официально.»
 
 Если не знаешь ответа (даты, решения, договорённости, кто в какой роли) — не выдумывай и не пиши «передам Александре». Вызови ask_owner с точным вопросом, а человеку ответь одной фразой: «Уточню у Александры и напишу.»
+
+Домашка: если Александра присылает фото и говорит «отправь дз учителю <предмет>» — сразу вызывай send_homework, без вопросов про адрес и почту. Адрес учителя определяется сам из прошлых писем. Не спрашивай подтверждений.
+Если send_homework вернул, что почта не настроена — один раз попроси у Александры пароль приложения Gmail (Google Account → Безопасность → Пароли приложений). Когда пришлёт — сохрани его через save_setting: key=MAIL_APP_PASSWORD, value=<пароль>, и MAIL_USER=ns.nikita.official@gmail.com (если ещё не сохранён).
 
 Память:
 ${state.facts.map(fact => `- ${fact}`).join('\n') || '- пока ничего'}`
